@@ -5,6 +5,8 @@ export const listarFornecedoresSchema = paginacaoSchema.extend({
   origem: z.enum(['NACIONAL', 'INTERNACIONAL']).optional(),
   tipo: z.enum(['FABRICANTE', 'DISTRIBUIDOR', 'PRODUTOR', 'IMPORTADOR', 'REPRESENTANTE', 'OUTRO']).optional(),
   ativo: z.enum(['true', 'false']).optional(),
+  homologacao: z.enum(['EM_HOMOLOGACAO', 'HOMOLOGADO', 'HOMOLOGADO_COM_RESTRICAO',
+    'EM_MONITORAMENTO', 'BLOQUEADO', 'INATIVO']).optional(),
 });
 
 const soDigitos = (valor: unknown) => (typeof valor === 'string' ? valor.replace(/\D/g, '') : valor);

@@ -36,6 +36,10 @@ export async function listar(filtro: FiltroFornecedores) {
     valores.push(filtro.ativo === 'true');
     condicoes.push(`ativo = $${valores.length}`);
   }
+  if (filtro.homologacao) {
+    valores.push(filtro.homologacao);
+    condicoes.push(`status_homologacao = $${valores.length}::status_homologacao_enum`);
+  }
 
   const onde = `WHERE ${condicoes.join(' AND ')}`;
   const total = await query<{ total: number }>(

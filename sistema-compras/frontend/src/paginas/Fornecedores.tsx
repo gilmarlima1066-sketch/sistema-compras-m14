@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api, ErroApi } from '../api/client';
-import type { Fornecedor } from '../api/tipos';
+import type { Fornecedor, StatusHomologacao } from '../api/tipos';
 import { useAuth } from '../auth/AuthContext';
 import { useLista } from '../hooks/useLista';
 import { CabecalhoPagina } from '../componentes/Cabecalho';
@@ -8,6 +8,32 @@ import { CONFIG_FORNECEDORES, ImportarPlanilha } from '../componentes/ImportarPl
 import {
   Aviso, Cartao, Entrada, Etiqueta, Modal, Paginacao, Selecao, Vazio, data, moeda, numero,
 } from '../componentes/ui';
+
+/** Rotulo e tom da etiqueta de homologacao. A mudanca fica no historico de situacao. */
+const HOMOLOGACAO: Record<StatusHomologacao, { texto: string; tom: 'acento' | 'alerta' | 'perigo' | 'info' | 'neutro' }> = {
+  HOMOLOGADO: { texto: 'Homologado', tom: 'acento' },
+  HOMOLOGADO_COM_RESTRICAO: { texto: 'Homologado c/ restricao', tom: 'alerta' },
+  EM_HOMOLOGACAO: { texto: 'Em homologacao', tom: 'neutro' },
+  EM_MONITORAMENTO: { texto: 'Em monitoramento', tom: 'info' },
+  BLOQUEADO: { texto: 'Bloqueado', tom: 'perigo' },
+  INATIVO: { texto: 'Inativo', tom: 'neutro' },
+};
+
+/** O que se decide por esta tela; bloqueio pede motivo proprio e fica na Avaliacao. */
+const DECISOES: Array<{ valor: StatusHomologacao; texto: string }> = [
+  { valor: 'HOMOLOGADO', texto: 'Homologado' },
+  { valor: 'HOMOLOGADO_COM_RESTRICAO', texto: 'Homologado com restricao' },
+  { valor: 'EM_HOMOLOGACAO', texto: 'Em homologacao (retirar a homologacao)' },
+];
+
+function EtiquetaHomologacao({ status, em }: { status: StatusHomologacao; em: string | null }) {
+  const h = HOMOLOGACAO[status] ?? HOMOLOGACAO.EM_HOMOLOGACAO;
+  return (
+    <span title={em && (status === 'HOMOLOGADO' || status === 'HOMOLOGADO_COM_RESTRICAO') ? `Desde ${data(em.slice(0, 10))}` : undefined}>
+      <Etiqueta texto={h.texto} tom={h.tom} />
+    </span>
+  );
+}
 
 const TIPOS = ['FABRICANTE', 'DISTRIBUIDOR', 'PRODUTOR', 'IMPORTADOR', 'REPRESENTANTE', 'OUTRO'];
 
@@ -50,10 +76,41 @@ export function Fornecedores() {
   const [origem, setOrigem] = useState('');
   const [tipo, setTipo] = useState('');
   const [situacao, setSituacao] = useState('');
+  const [homologacao, setHomologacao] = useState('');
   const [pagina, setPagina] = useState(1);
+  const [homologando, setHomologando] = useState<Fornecedor | null>(null);
+  const [decisao, setDecisao] = useState<{ status: StatusHomologacao; motivo: string }>({ status: 'HOMOLOGADO', motivo: '' });
+  const [erroHomolog, setErroHomolog] = useState<string | null>(null);
+  const [salvandoHomolog, setSalvandoHomolog] = useState(false);
+  const [avisoHomolog, setAvisoHomolog] = useState<string | null>(null);
 
   const { itens, meta, carregando, erro, recarregar } =
-    useLista<Fornecedor>('/fornecedores', { pagina, limite: 25, busca, origem, tipo, ativo: situacao });
+    useLista<Fornecedor>('/fornecedores', { pagina, limite: 25, busca, origem, tipo, ativo: situacao, homologacao });
+  const podeHomologar = pode('fornecedores.bloquear');
+
+  function abrirHomologacao(f: Fornecedor) {
+    setErroHomolog(null);
+    setDecisao({ status: f.status_homologacao === 'HOMOLOGADO' ? 'EM_HOMOLOGACAO' : 'HOMOLOGADO', motivo: '' });
+    setHomologando(f);
+  }
+
+  async function salvarHomologacao() {
+    if (!homologando) return;
+    if (decisao.motivo.trim().length < 5) { setErroHomolog('Escreva o motivo (pelo menos 5 letras): fica no historico.'); return; }
+    setSalvandoHomolog(true); setErroHomolog(null);
+    try {
+      await api(`/fornecedores/${homologando.id}/situacao`, {
+        metodo: 'POST', corpo: { status: decisao.status, motivo: decisao.motivo.trim() },
+      });
+      setAvisoHomolog(`${homologando.nome_fantasia ?? homologando.razao_social}: ${HOMOLOGACAO[decisao.status].texto}.`);
+      setHomologando(null);
+      await recarregar();
+    } catch (e) {
+      setErroHomolog(e instanceof ErroApi ? e.message : 'Nao foi possivel alterar a homologacao');
+    } finally {
+      setSalvandoHomolog(false);
+    }
+  }
 
   // A chave responde na hora; se o servidor recusar, volta e explica.
   const [trocados, setTrocados] = useState<Record<number, boolean>>({});
@@ -135,6 +192,8 @@ export function Fornecedores() {
           placeholder="nome, CNPJ ou ID do ERP" className="campo--busca" />
         <Selecao rotulo="Situacao" valor={situacao} aoMudar={(v) => { setSituacao(v); setPagina(1); setTrocados({}); }} vazio="Todos"
           opcoes={[{ valor: 'true', texto: 'Ativos' }, { valor: 'false', texto: 'Inativos' }]} />
+        <Selecao rotulo="Homologacao" valor={homologacao} aoMudar={(v) => { setHomologacao(v); setPagina(1); }} vazio="Todas"
+          opcoes={(Object.keys(HOMOLOGACAO) as StatusHomologacao[]).map((s) => ({ valor: s, texto: HOMOLOGACAO[s].texto }))} />
         <Selecao rotulo="Origem" valor={origem} aoMudar={(v) => { setOrigem(v); setPagina(1); }} vazio="Todas"
           opcoes={[{ valor: 'NACIONAL', texto: 'Nacional' }, { valor: 'INTERNACIONAL', texto: 'Internacional' }]} />
         <Selecao rotulo="Tipo" valor={tipo} aoMudar={(v) => { setTipo(v); setPagina(1); }} vazio="Todos"
@@ -143,6 +202,7 @@ export function Fornecedores() {
 
       {erro && <Aviso>{erro}</Aviso>}
       {erroChave && <Aviso>{erroChave}</Aviso>}
+      {avisoHomolog && <Aviso tipo="ok">{avisoHomolog}</Aviso>}
 
       <Cartao semCorpo>
         <div className="tabela-wrap">
@@ -152,6 +212,7 @@ export function Fornecedores() {
                 <th>Situacao</th>
                 <th>ID ERP</th>
                 <th>Fornecedor</th>
+                <th>Homologacao</th>
                 <th>CNPJ / CPF</th>
                 <th>Contato</th>
                 <th>Local</th>
@@ -179,6 +240,16 @@ export function Fornecedores() {
                         <span className="celula-produto__meta">{f.razao_social}</span>
                       )}
                       {f.origem_fornecedor === 'INTERNACIONAL' && <Etiqueta texto="INTERNACIONAL" tom="info" />}
+                    </td>
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      <EtiquetaHomologacao status={f.status_homologacao} em={f.homologado_em} />
+                      {podeHomologar && f.status_homologacao !== 'BLOQUEADO' && (
+                        <button type="button" className="botao botao--fantasma botao--pequeno" style={{ marginLeft: 6 }}
+                          onClick={() => abrirHomologacao(f)}>
+                          {f.status_homologacao === 'HOMOLOGADO' || f.status_homologacao === 'HOMOLOGADO_COM_RESTRICAO'
+                            ? 'Alterar' : 'Homologar'}
+                        </button>
+                      )}
                     </td>
                     <td className="num" style={{ whiteSpace: 'nowrap' }}>{formatarCnpj(f.cnpj)}</td>
                     <td>
@@ -208,6 +279,38 @@ export function Fornecedores() {
         </div>
         <Paginacao meta={meta} aoTrocar={setPagina} />
       </Cartao>
+
+      {homologando && (
+        <Modal
+          titulo={`Homologacao: ${homologando.nome_fantasia ?? homologando.razao_social}`}
+          aoFechar={() => setHomologando(null)}
+          rodape={(
+            <>
+              <button type="button" className="botao" onClick={() => setHomologando(null)}>Cancelar</button>
+              <button type="button" className="botao botao--primario" disabled={salvandoHomolog} onClick={() => void salvarHomologacao()}>
+                {salvandoHomolog ? 'Salvando…' : 'Salvar'}
+              </button>
+            </>
+          )}
+        >
+          {erroHomolog && <Aviso>{erroHomolog}</Aviso>}
+          <p style={{ marginTop: 0 }}>
+            Situacao atual: <EtiquetaHomologacao status={homologando.status_homologacao} em={homologando.homologado_em} />
+          </p>
+          <div className="formulario-grade">
+            <Selecao rotulo="Nova situacao" valor={decisao.status} vazio={null} className="col-2"
+              aoMudar={(v) => setDecisao((d) => ({ ...d, status: v as StatusHomologacao }))}
+              opcoes={DECISOES.filter((o) => o.valor !== homologando.status_homologacao)} />
+            <Entrada rotulo="Motivo" valor={decisao.motivo} className="col-2"
+              aoMudar={(v) => setDecisao((d) => ({ ...d, motivo: v }))}
+              placeholder="ex.: documentacao e amostras aprovadas em 12/2026" />
+          </div>
+          <p className="fraco" style={{ marginBottom: 0 }}>
+            A decisao fica registrada no historico de situacao do fornecedor, com voce como responsavel.
+            Bloqueio e monitoramento continuam na aba Avaliacao de fornecedores.
+          </p>
+        </Modal>
+      )}
 
       {aberto && (
         <Modal

@@ -65,7 +65,12 @@ export interface Fornecedor {
   contato: string | null;
   data_ultimo_pedido: string | null;
   valor_ultimo_pedido: number | null;
+  status_homologacao: StatusHomologacao;
+  homologado_em: string | null;
 }
+
+export type StatusHomologacao = 'EM_HOMOLOGACAO' | 'HOMOLOGADO' | 'HOMOLOGADO_COM_RESTRICAO'
+  | 'EM_MONITORAMENTO' | 'BLOQUEADO' | 'INATIVO';
 
 export interface PosicaoEstoque {
   produto_id: number;
